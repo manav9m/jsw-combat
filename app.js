@@ -6,7 +6,7 @@ import { Pipeline, Governor } from './pipeline.js';
 import { Sound } from './audio.js';
 import { PAINTS, SCENES, SHOTS, TURN } from './config.js';
 import { Cloth, size as CLOTH } from './cloth-sim.js';
-import { glsl, paintMaterial, tintMaterial, glassMaterial, aoPatch, lampMaterial, photoLamp, photoMaterial, clothMaterial, groundMaterial, skyMaterial, shaftMaterial, dustMaterial, beamMaterial, patternMaterial, bakeNoise, noiseTex, SQ } from './materials.js';
+import { glsl, paintMaterial, tintMaterial, glassMaterial, aoPatch, lampMaterial, photoLamp, photoMaterial, clothMaterial, groundMaterial, skyMaterial, shaftMaterial, dustMaterial, beamMaterial, patternMaterial, bakeNoise, noiseTex, SQ, BK } from './materials.js';
 
 const $ = s => document.querySelector(s), V3 = (x, y, z) => new THREE.Vector3(x, y, z), clamp = THREE.MathUtils.clamp, lerp = THREE.MathUtils.lerp;
 const Q = new URLSearchParams(location.search), TEST = window.__TEST === true;
@@ -20,7 +20,8 @@ const gpu = (() => { const g = renderer.getContext(), e = g.getExtension('WEBGL_
 const T = cpu ? { shadow: 1024, refl: 0, msaa: 0, sub: 5, ratio: .75, min: .6, max: 1, cap: 1, up: 1 } : small ? { shadow: 1024, refl: 512, msaa: 4, sub: 6, ratio: 1.6, min: 1.2, max: 2.2, cap: 3, up: 1 } : { shadow: 2048, refl: 768, msaa: 4, sub: 8, ratio: 1, min: .8, max: 2, cap: 2, up: 2 };
 renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = true; renderer.shadowMap.type = small ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false; renderer.info.autoReset = false;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, 1, .1, 400), C0 = V3(1.45, .72, 0);
-const post = new Pipeline(renderer, scene, camera, { ratio: T.ratio, samples: T.msaa, cap: T.cap, shift: () => (innerWidth < innerHeight ? .05 : .025) * (document.body.dataset.state === 'open' ? 1 : 0), sample: k => { U.frame.value = k; if (k === 0) prepare(); } });
+let panelK = 0; // eases to 1 when the panel appears: moves the picture up a little to make room
+const post = new Pipeline(renderer, scene, camera, { ratio: T.ratio, samples: T.msaa, cap: T.cap, shift: () => (innerWidth < innerHeight ? .05 : .025) * panelK, sample: k => { U.frame.value = k; if (k === 0) prepare(); } });
 const gov = new Governor(post, { min: T.min, max: T.max, onLevel: n => { sizeMirror(n > 0 ? 256 : T.refl); post.samples = n > 1 ? 0 : T.msaa; mirrorOff = n > 2 || !T.refl; dirty(); } });
 const controls = new OrbitControls(camera, canvas); Object.assign(controls, { enableDamping: true, dampingFactor: .045, enablePan: false, minDistance: 3.3, maxDistance: 11, maxPolarAngle: 1.545, minPolarAngle: .35, rotateSpeed: .55, zoomSpeed: .6 }); controls.target.copy(C0);
 
@@ -58,7 +59,7 @@ function hallEnv(on) { // what the paint sees: a long dark hall, a ring of light
   const ring = new THREE.Mesh(new THREE.TorusGeometry(3.3, .20, 12, 90), glow(...(on ? [8.5, 8.2, 7.7] : [.25, .24, .22]))); ring.rotation.x = Math.PI / 2; ring.position.set(1.4, 4.7, 0); s.add(ring);
   s.add(box(9, .02, 8, on ? [.16, .16, .155] : [.34, .33, .31], 1.0, -.34, .2)); if (!on) { s.add(box(5.2, .02, 3.4, [3.0, 2.95, 2.8], 1.2, 7, .3)); s.add(box(.1, 5, 7, [.34, .40, .5], 15, 3.4, -5)); s.add(box(9, 3.4, .1, [.55, .60, .70], -3, 2.6, 9)); s.add(box(.1, 3, 8, [.75, .80, .90], -12, 2.6, 2)); s.add(box(5, 2.2, .1, [.42, .5, .62], 5, 3.2, -10)); }
   for (let i = -3; i < 5; i++) for (const z of [-1, 1]) s.add(box(.22, 6.5, .1, on ? [2.5, 2.75, 3.1] : [.025, .03, .035], i * 3.6 + .6, 3.2, z * 9));
-  s.add(box(.1, 7.5, 2.0, on ? [7.5, 6.4, 5.0] : [.30, .26, .20], 28, 3.6, 0)); s.add(box(46, .12, .05, on ? [3.2, 3.5, 4.0] : .01, 1, .55, -11)); s.add(box(46, .12, .05, on ? [3.2, 3.5, 4.0] : .01, 1, .55, 11));
+  s.add(box(.1, 7.5, 2.0, on ? [7.5, 6.4, 5.0] : [.30, .26, .20], 28, 3.6, 0)); s.add(box(30, .55, .05, on ? [4.6, 4.9, 5.4] : .01, 1, .95, -11)); s.add(box(30, .55, .05, on ? [4.6, 4.9, 5.4] : .01, 1, .95, 11));
   if (on) { s.add(box(.1, 2.6, 9, [.75, .8, .9], -13, 3.4, 0)); }
   const t = pmrem.fromScene(s, .011, .1, 100, { size: 512, position: V3(1.4, .8, 0) }).texture; s.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); return t;
 }
@@ -145,16 +146,33 @@ function flyTo(p, t, d = 2.6, e = ease, around = true) {
 }
 canvas.addEventListener('pointerdown', () => { if (camMove && state === 'open') { camMove = null; controls.enabled = true; } idle = 0; wake(); }, true); canvas.addEventListener('wheel', () => { idle = 0; wake(); if (camMove && state === 'open') { camMove = null; controls.enabled = true; } }, { passive: true });
 
+/* ---------- light and soft shadows worked out beforehand in Blender: light.json says what there is, light_*.bin is the car, floor_*.webp the floor. Without them the page looks as before ---------- */
+let LIGHT = { scenes: [] }, bakeRise = 0; const baked = {}; // bakeRise: 0 under the cloth  1 uncovered
+async function unpackLight(name) { // three planes, brightness and two of colour; each value is stored as the step from the one before
+  const s = new Blob([await bytes(name)]).stream().pipeThrough(new DecompressionStream('deflate-raw')), b = new Uint8Array(await new Response(s).arrayBuffer()), n = b.length / 3, o = new Uint8Array(n * 4), S = 255 / 64;
+  for (let i = 0, y = 0, p = 0, q = 0; i < n; i++) { y = y + b[i] & 255; p = p + b[n + i] & 255; q = q + b[2 * n + i] & 255; const c = (p << 24 >> 24) * S, g = (q << 24 >> 24) * S, m = y - g / 2; o[i * 4] = clamp(m + c / 2, 0, 255); o[i * 4 + 1] = clamp(y + g / 2, 0, 255); o[i * 4 + 2] = clamp(m - c / 2, 0, 255); } return o;
+}
+const NO_LIGHT = /^(glass|tint|clear|screen)/; // glass shows reflections only
+function dress(model, d) { // every mesh gets its slice, in the order the car was put together
+  const L = model.children, n = L.reduce((s, o) => s + o.geometry.attributes.position.count, 0); if (n * 4 !== d.length) throw Error('it belongs to another version of the car'); let i = 0;
+  for (const o of L) { const g = o.geometry, c = g.attributes.position.count * 4, v = d.subarray(i, i += c); if (NO_LIGHT.test(o.name)) continue; if (g.attributes.aL) { g.attributes.aL.array.set(v); g.attributes.aL.needsUpdate = true; } else g.setAttribute('aL', new THREE.BufferAttribute(new Uint8Array(v), 4, true)); }
+}
+function loadLight(n) { return baked[n] ||= Promise.all([unpackLight(`light_${n}.bin`), texture(`floor_${n}.webp`)]).then(([c, floor]) => { floor.wrapS = THREE.ClampToEdgeWrapping; return { car: c, floor }; }); }
+async function lightFirst() { try { LIGHT = JSON.parse(new TextDecoder().decode(await bytes('light.json'))); if (!self.DecompressionStream || new URLSearchParams(location.search).get('light') === 'live') LIGHT.scenes = []; if (LIGHT.floor) { const [a, b, c, d] = LIGHT.floor; BK.box.value.set(a, b, c - a, d - b); BK.max.value = LIGHT.max; } if (LIGHT.scenes.includes('hall')) await loadLight('hall'); } catch { LIGHT.scenes = []; } }
+async function useLight(n) { BK.k.value = 0; car.lit = null; if (!car.exact || !LIGHT.scenes.includes(n)) return; try { const b = await loadLight(n); if (where !== n) return; dress(car.near, b.car); BK.map.value = b.floor; car.lit = n; bakeNow(); if (car.hi) hiLight(); } catch (e) { delete baked[n]; console.warn('Baked light not used:', e.message); } }
+async function hiLight() { const n = where, k = n + '_hi'; try { const d = await (baked[k] ||= unpackLight(`light_${k}.bin`)); if (where === n && car.hi) { dress(car.hi, d); dirty(); } } catch { delete baked[k]; } }
+function bakeNow() { BK.k.value = car.lit === where ? (where === 'hall' ? bakeRise * stageLit : 1) : 0; dirty(); }
+
 /* ---------- state ---------- */
 let state = 'intro', where = 'hall', lampMode = 1, idle = 0, stageLit = 0; const snd = new Sound(small);
 async function setScene(n, quick) {
   if (n !== 'hall') await loadSky(n); const S = SCENES[n]; if (!quick) { snd.setScene(n); await tween(.45, k => post.u.fade.value = k); }
   where = n; document.body.dataset.scene = n; dirty(); U.mode.value = S.mode; hall.visible = n === 'hall'; dust[0].visible = n === 'hall'; sky.visible = n !== 'hall'; ground.scale.setScalar(n === 'hall' ? 1 : .2); post.u.exposure.value = S.exposure; scene.environmentIntensity = S.env; U.reflK.value = S.refl; paint.userData.u.pale.value = S.pale || 1; post.u.bloomK.value = S.bloom; post.u.cool.value.set(...S.shadowTint); post.u.warm.value.set(...S.lightTint); post.u.contrast.value = S.contrast; post.u.vig.value = S.vignette; post.u.sat.value = S.saturation;
   sun.visible = n === 'day' || n === 'dusk'; key.visible = rim.visible = !sun.visible; if (n === 'hall') { hallLight(stageLit); } else { const K = SKY[n]; scene.environment = ENV[n]; key.intensity = 34; key.color.set(n === 'night' ? 0xcfdcff : 0xfff2e0); rim.intensity = 60; sun.color.set(S.sunColor); sun.intensity = S.sun; const d = S.sunDir ? V3(...S.sunDir).normalize() : K.sun.clone(); if (d.y < .16) d.y = .16; d.normalize(); sun.position.copy(sun.target.position).addScaledVector(d, 18); U.sun.value.copy(d); U.shade.value.setRGB(...S.shade); U.bgHDR.value = K.hdr; U.band.value = K.band; U.high.value = K.high || K.band; U.highK.value = K.high ? 1 : 0; U.bgGain.value = S.bg; U.bgMax.value = S.bgMax; U.bgRot.value = TURN; release(n); }
-  scene.environmentRotation.set(0, 0, 0); if (!quick) lamps(S.lamps ?? lampMode); document.querySelectorAll('#scenes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === n)); if (!quick) await tween(.8, k => post.u.fade.value = 1 - k);
+  await useLight(n); scene.environmentRotation.set(0, 0, 0); if (!quick) lamps(S.lamps ?? lampMode); document.querySelectorAll('#scenes button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === n)); if (!quick) await tween(.8, k => post.u.fade.value = 1 - k);
 }
 function hallLight(k) { key.color.set(0xfff2e0); // k: 0 covered, one shaft of light  1 fully lit
-  stageLit = k; U.lit.value = k; if (where !== 'hall') return; scene.environment = k > .5 ? ENV.hallOn : ENV.hallOff; scene.environmentIntensity = k > .5 ? SCENES.hall.env * (k - .5) * 2 : SCENES.hall.env * (1 - k * 1.6); key.intensity = lerp(170, 26, k); rim.intensity = lerp(46, 20, k); slotMat.color.setRGB(1.5, 1.75, 2.15).multiplyScalar(k * k); endMat.color.setRGB(3.4, 2.7, 1.95).multiplyScalar(.05 + .95 * k); hall.shaft.material.uniforms.k.value = lerp(1, .06, k);
+  stageLit = k; U.lit.value = k; if (where !== 'hall') return; bakeNow(); scene.environment = k > .5 ? ENV.hallOn : ENV.hallOff; scene.environmentIntensity = k > .5 ? SCENES.hall.env * (k - .5) * 2 : SCENES.hall.env * (1 - k * 1.6); key.intensity = lerp(170, 26, k); rim.intensity = lerp(46, 20, k); slotMat.color.setRGB(1.5, 1.75, 2.15).multiplyScalar(k * k); endMat.color.setRGB(3.4, 2.7, 1.95).multiplyScalar(.05 + .95 * k); hall.shaft.material.uniforms.k.value = lerp(1, .06, k);
 }
 let blinkT = 0; function blink(dt) { if (lampMode !== 4) return; blinkT = (blinkT + dt) % .8; const v = blinkT < .42 ? 1 : 0; if (v !== U.blink.value) { U.blink.value = v; M.indic.emissiveIntensity = v * 3.4; wake(2); } }
 function lamps(m) { // 0 off  1 signature lights  2 low beam  3 high beam  4 hazard lights
@@ -165,14 +183,14 @@ function setPaint(i, quick) {
   document.querySelectorAll('#paints button').forEach((b, j) => b.setAttribute('aria-pressed', j === i)); $('#pname').textContent = p.name; $('#pfin').textContent = p.finish;
 }
 async function finish() { // the pull has gone far enough: the cloth leaves, the hall wakes up
-  if (state !== 'covered') return; state = 'reveal'; drag.on = false; canvas.style.cursor = ''; document.body.dataset.state = 'reveal'; $('#hint').classList.add('gone'); let d = drag.to.clone().sub(drag.from).setY(0); if (d.length() < .3) d.set(-1, 0, .35); cloth.awake = true; cloth.sim.finish(d.x, d.z); cloth.sim.pace = calm ? 1 : .62; cloth.progress = 1; idle = -8;
-  const away = V3(d.x, 0, d.z).normalize(); flyTo(V3(-4.1, .95, 4.6), V3(1.0, .72, 0), 4.6, ease);
+  if (state !== 'covered') return; state = 'reveal'; drag.on = false; canvas.style.cursor = ''; document.body.dataset.state = 'reveal'; $('#hint').classList.add('gone'); let d = drag.to.clone().sub(drag.from).setY(0); if (d.length() < .3) d.set(1, 0, -.12); cloth.awake = true; cloth.sim.finish(d.x, d.z); cloth.sim.pace = calm ? 1 : .62; cloth.progress = 1; idle = -8;
+  if (d.x > .7 * d.length()) wait(calm ? .8 : 2.1).then(() => { if (cloth.awake) cloth.sim.finish(.12, -1); }); /* off over the back, then aside behind the car */ flyTo(V3(-4.1, .95, 4.6), V3(1.0, .72, 0), 4.6, ease);
   await wait(1.15); snd.hit(); cloth.progress = 0; cloth.sim.pace = .8;
-  const flash = tween(.9, k => { ringMat.uniforms.sw.value = k * 1.1; ringMat.uniforms.k.value = 11; }, t => t); for (let i = 0; i < 4; i++) { const a = i / 4, b = (i + 1) / 4; snd.thunk(.42 - i * .05); await tween(.26, k => hallLight(lerp(a, b, k)), soft); } await flash;
+  const flash = tween(.9, k => { ringMat.uniforms.sw.value = k * 1.1; ringMat.uniforms.k.value = 11; }, t => t); for (let i = 0; i < 4; i++) wait(i * .3).then(() => snd.thunk(.42 - i * .05)); await tween(1.45, hallLight, t => t * t * (3 - 2 * t)); await flash;
   U.sweep.value = 0; snd.chime(); lamps(1); tween(1.5, k => U.sweep.value = k * 1.2); await wait(1.2);
-  tween(.8, k => { cloth.mesh.material.userData.u.gone.value = k; }).then(() => { cloth.active = cloth.awake = gov.hold = false; cloth.mesh.visible = false; dirty(); }); state = 'open'; document.body.dataset.state = 'open'; setTimeout(warm, 2500); controls.enabled = !camMove; idle = 0; $('#title').focus?.({ preventScroll: true });
+  tween(.8, k => { cloth.mesh.material.userData.u.gone.value = k; }).then(() => { cloth.active = cloth.awake = gov.hold = false; cloth.mesh.visible = false; dirty(); }); tween(1.6, k => { panelK = k; }); tween(1.2, k => { bakeRise = k; bakeNow(); }); state = 'open'; document.body.dataset.state = 'open'; setTimeout(warm, 2500); controls.enabled = !camMove; idle = 0; $('#title').focus?.({ preventScroll: true });
 }
-async function cover() { state = 'covered'; await tween(.5, k => post.u.fade.value = k); if (where !== 'hall') await setScene('hall', true); resetCloth(); cloth.active = true; cloth.awake = false; cloth.progress = 0; cloth.mesh.visible = true; cloth.mesh.material.userData.u.gone.value = 0; hallLight(0); ringMat.uniforms.k.value = 0; ringMat.uniforms.sw.value = 0; U.drl.value = U.head.value = U.tail.value = 0; U.hib.value = U.blink.value = 0; snd.cover(); document.body.dataset.state = 'covered'; $('#hint').classList.remove('gone'); $('#shot').classList.add('dim'); camera.position.copy(fit(V3(-5.6, 1.25, 4.9), V3(1.2, .68, 0))); controls.target.set(1.2, .68, 0); await tween(1, k => post.u.fade.value = 1 - k); }
+async function cover() { state = 'covered'; await tween(.5, k => post.u.fade.value = k); if (where !== 'hall') await setScene('hall', true); resetCloth(); panelK = bakeRise = 0; bakeNow(); cloth.active = true; cloth.awake = false; cloth.progress = 0; cloth.mesh.visible = true; cloth.mesh.material.userData.u.gone.value = 0; hallLight(0); ringMat.uniforms.k.value = 0; ringMat.uniforms.sw.value = 0; U.drl.value = U.head.value = U.tail.value = 0; U.hib.value = U.blink.value = 0; snd.cover(); document.body.dataset.state = 'covered'; $('#hint').classList.remove('gone'); $('#shot').classList.add('dim'); camera.position.copy(fit(V3(-5.6, 1.25, 4.9), V3(1.2, .68, 0))); controls.target.set(1.2, .68, 0); await tween(1, k => post.u.fade.value = 1 - k); }
 async function enter(sound) { if (state !== 'intro') return; if (sound) snd.start(); $('#mute').setAttribute('aria-pressed', !!sound); wake(8); state = 'covered'; document.body.dataset.state = 'covered'; camera.position.copy(fit(V3(-8.4, 2.6, 6.6), V3(1.2, .8, 0))); controls.target.set(1.2, .8, 0); tween(2.6, k => post.u.fade.value = 1 - k, t => t); await flyTo(V3(-5.6, 1.25, 4.9), V3(1.2, .68, 0), 5.2, soft); }
 
 /* ---------- interface ---------- */
@@ -235,13 +253,13 @@ function rehearse() {
 (async () => {
   try {
     const fonts = Promise.all([document.fonts.load('400 40px Michroma', 'COMBAT'), document.fonts.load('600 40px Saira', 'COMBAT')]).catch(() => { });
-    bakeNoise(renderer); const breathe = () => new Promise(r => setTimeout(r)); const [glb, light, contact, X] = await Promise.all([bytes('car.glb'), bytes('car_far.glb'), texture('contact.png'), skins(), buildCloth(), Promise.race([fonts, new Promise(r => setTimeout(r, 2500))])]);
-    U.contact.value = contact; const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder); const parse = b => loader.parseAsync(b, ''); let g, far = null; try { g = await parse(glb); far = await parse(light); } catch { g = await parse(await bytes('car_plain.glb')); } // the plain file is the same model for browsers that block WebAssembly
+    bakeNoise(renderer); const breathe = () => new Promise(r => setTimeout(r)); const [glb, light, contact, X] = await Promise.all([bytes('car.glb'), bytes('car_far.glb'), texture('contact.png'), skins(), buildCloth(), lightFirst(), Promise.race([fonts, new Promise(r => setTimeout(r, 2500))])]);
+    U.contact.value = contact; const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder); const parse = b => loader.parseAsync(b, ''); let g, far = null; try { g = await parse(glb); far = await parse(light); car.exact = true; } catch { g = await parse(await bytes('car_plain.glb')); } // the plain file is the same model for browsers that block WebAssembly
     buildHall(); await breathe(); buildCar(g, far, X); await breathe(); ENV.hallOff = hallEnv(false); ENV.hallOn = hallEnv(true); setPaint(0, true); size(); if (T.refl) sizeMirror(T.refl); await setScene('hall', true); hallLight(0); lamps(0); U.drl.value = 0; camera.position.copy(fit(V3(-8.4, 2.6, 6.6), V3(1.2, .8, 0))); controls.target.set(1.2, .8, 0); controls.enabled = false; post.u.fade.value = 1;
-    if (far && !cpu) car.wantHi = () => { car.wantHi = null; bytes('car_hi.glb').then(parse).then(h => { const m = assemble(h); m.visible = false; car.add(m); car.hi = m; dirty(); }).catch(() => { }); };
+    if (far && !cpu) car.wantHi = () => { car.wantHi = null; bytes('car_hi.glb').then(parse).then(h => { const m = assemble(h); m.visible = false; car.add(m); car.hi = m; if (car.lit) hiLight(); dirty(); }).catch(() => { }); };
     if (!TEST) { // shaders are built in parallel by the driver; indoor ones first, outdoor ones while the visitor is still looking at the cloth
       renderer.setRenderTarget(post.mt); const indoor = renderer.compileAsync(scene, camera); key.visible = rim.visible = false; sun.visible = true; renderer.compileAsync(scene, camera).catch(() => { }); key.visible = rim.visible = true; sun.visible = false; renderer.setRenderTarget(null); await indoor; await breathe(); rehearse(); draw(); requestAnimationFrame(loop); }
     bar.style.width = '100%'; document.body.dataset.ready = '1'; $('#go').disabled = $('#gomute').disabled = false; if (!navigator.connection?.saveData) snd.preload();
   } catch (e) { console.error(e); $('#status').textContent = renderer?.getContext?.() ? 'The 3D scene could not load. Refresh the page to try again.' : 'This browser cannot show 3D. Try a current version of Chrome, Safari, Edge or Firefox.'; }
 })();
-window.combat = window.xev = { post, gov, gpu, still, wake, THREE, scene, camera, controls, U, M, renderer, cloth, update, draw, dirty, prepare, size, setScene, setPaint, lamps, hallLight, finish, cover, enter, fit, ringMat: () => ringMat, grade: { uniforms: post.u }, state: v => v ? (state = v, document.body.dataset.state = v) : state, snd, paint, car, drag };
+window.combat = window.xev = { BK, uncover(v = 1) { bakeRise = panelK = v; bakeNow(); }, post, gov, gpu, still, wake, THREE, scene, camera, controls, U, M, renderer, cloth, update, draw, dirty, prepare, size, setScene, setPaint, lamps, hallLight, finish, cover, enter, fit, ringMat: () => ringMat, grade: { uniforms: post.u }, state: v => v ? (state = v, document.body.dataset.state = v) : state, snd, paint, car, drag };

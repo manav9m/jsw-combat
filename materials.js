@@ -22,10 +22,13 @@ float fbm(vec3 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.03+7.1;a
 export const glsl = { noise, NT };
 const ALL = { v: '', f: '' };
 /* baked shadowing (attribute aAO) dims reflections as well as ambient light, which seats every part into its neighbours */
-function ao(s) {
-  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aAO;varying float vAO;varying vec3 vW;').replace('#include <project_vertex>', '#include <project_vertex>\nvAO=aAO.r;vW=(modelMatrix*vec4(transformed,1.)).xyz;');
-  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO;varying vec3 vW;' + noise).replace('#include <aomap_fragment>', `
-  float aoD=vAO*mix(.55,1.,smoothstep(.0,.55,vW.y)),nvA=saturate(dot(geometryNormal,geometryViewDir));reflectedLight.indirectDiffuse*=aoD;
+/* light worked out beforehand in Blender. k: 0 off, 1 on. map: light on the floor. box: the floor area it covers (x0, z0, width, depth) */
+export const BK = { k: { value: 0 }, map: { value: null }, box: { value: new THREE.Vector4(-5.6, -6.5, 14.2, 13) }, max: { value: 1.3 } };
+function ao(s) { // aL: square root of (light that really arrives here / light an open point facing the same way gets) / 2. alpha 0 = there is baked light
+  s.uniforms.bakeK = BK.k;
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aAO,aL;uniform float bakeK;varying float vAO;varying vec4 vL;varying vec3 vW;').replace('#include <project_vertex>', '#include <project_vertex>\nvAO=aAO.r;vL=vec4(2.*aL.rgb*aL.rgb,bakeK*(1.-aL.a));vW=(modelMatrix*vec4(transformed,1.)).xyz;');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO;varying vec4 vL;varying vec3 vW;' + noise).replace('#include <aomap_fragment>', `
+  float aoD=vAO*mix(.55,1.,smoothstep(.0,.55,vW.y)),nvA=saturate(dot(geometryNormal,geometryViewDir));reflectedLight.indirectDiffuse*=mix(vec3(aoD),vL.rgb,vL.a);aoD=mix(aoD,saturate(dot(vL.rgb,vec3(.25,.5,.25))),vL.a);
   float aoS=saturate(pow(nvA+aoD,exp2(-16.*material.roughness-1.))-1.+aoD);reflectedLight.indirectSpecular*=aoS;reflectedLight.directSpecular=min(reflectedLight.directSpecular*smoothstep(0.,.5,vAO),vec3(2.5));
   #ifdef USE_CLEARCOAT
   clearcoatSpecularIndirect*=saturate(pow(nvA+aoD,.5)-1.+aoD);clearcoatSpecularDirect=min(clearcoatSpecularDirect,vec3(4.));
@@ -96,7 +99,7 @@ export function clothMaterial(U, tex, nx, nz, lx, lz) {
  s.vertexShader = s.vertexShader.replace('#include <beginnormal_vertex>', pos + 'vec3 objectNormal=normalize(cross(cA,cB));').replace('#include <begin_vertex>', 'vec3 transformed=cP;vW=cP;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 cU;varying vec3 vW;uniform float gone,time;' + noise + NT).replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif(gone>0.&&h31(floor(gl_FragCoord.xyz))<gone)discard;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-      {vec2 q=cU*vec2(2.1,1.3);float d1=F(q*2.),w=1.-smoothstep(.0008,.004,length(fwidth(cU)));float bump=d1*.0055+F2(q.yx*7.)*.0009+w*.00022*(sin(cU.x*5200.)*sin(cU.y*5200.));
+      {vec2 q=cU*vec2(2.1,1.3);float d1=F(q*2.),w=1.-smoothstep(.00012,.0004,length(fwidth(cU)));float bump=d1*.0055+F2(q.yx*7.)*.0009+w*.00022*(sin(cU.x*5200.)*sin(cU.y*5200.));
       vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);float det=dot(sx,r1)*faceDirection;vec3 gr=sign(det)*(dFdx(bump)*r1+dFdy(bump)*r2);normal=normalize(abs(det)*normal-gr);}`)
       .replace('#include <aomap_fragment>', 'float fo=smoothstep(-.02,.35,vW.y);reflectedLight.indirectDiffuse*=mix(.35,1.,fo);reflectedLight.indirectSpecular*=mix(.3,1.,fo);reflectedLight.directSpecular=min(reflectedLight.directSpecular,vec3(1.6));');
   }; mat.customProgramCacheKey = () => 'cloth';
@@ -118,22 +121,23 @@ const bgU = U => ({ bgHDR: U.bgHDR, band: U.band, high: U.high, highK: U.highK, 
 export function skyMaterial(U) { return new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: true, uniforms: bgU(U), vertexShader: 'varying vec3 d;void main(){d=position;vec4 p=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);gl_Position=p;}', fragmentShader: 'varying vec3 d;' + SQ + backdrop + 'void main(){gl_FragColor=vec4(sq(bg(dome(normalize(d)))),1.);}' }); }
 export function groundMaterial(U) {
   return new THREE.ShaderMaterial({
-    lights: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, {}]), onBeforeCompile(s) { Object.assign(s.uniforms, bgU(U), { mode: U.mode, lit: U.lit, head: U.head, tail: U.tail, drlK: U.drl, refl: U.refl, reflM: U.reflM, reflK: U.reflK, contact: U.contact, plaza: U.plaza, plazaFar: U.plazaFar, farV: U.farV, shade: U.shade, time: U.time, nT: noiseTex, frame: U.frame }); },
+    lights: true, uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.lights, {}]), onBeforeCompile(s) { Object.assign(s.uniforms, bgU(U), { mode: U.mode, lit: U.lit, head: U.head, tail: U.tail, drlK: U.drl, refl: U.refl, reflM: U.reflM, reflK: U.reflK, contact: U.contact, bakeK: BK.k, bakeT: BK.map, bakeB: BK.box, bakeM: BK.max, plaza: U.plaza, plazaFar: U.plazaFar, farV: U.farV, shade: U.shade, time: U.time, nT: noiseTex, frame: U.frame }); },
     vertexShader: `#include <common>\n#include <shadowmap_pars_vertex>\nvarying vec3 w;varying vec4 rP;uniform mat4 reflM;void main(){#include <beginnormal_vertex>\n#include <defaultnormal_vertex>\n#include <begin_vertex>\n#include <project_vertex>\n#include <worldpos_vertex>\n#include <shadowmap_vertex>\nw=worldPosition.xyz;rP=reflM*worldPosition;}`.replace('#include <worldpos_vertex>', 'vec4 worldPosition=modelMatrix*vec4(transformed,1.);').replace('void main(){', 'void main(){\n'),
     fragmentShader: `#include <common>\n#include <packing>\n#include <lights_pars_begin>\n#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>
-    varying vec3 w;varying vec4 rP;uniform sampler2D refl,contact,plaza,plazaFar;uniform vec2 farV;uniform float mode,lit,head,tail,drlK,reflK,time;uniform vec3 shade;uniform float frame;${SQ}${NT}${backdrop}
+    varying vec3 w;varying vec4 rP;uniform sampler2D refl,contact,plaza,plazaFar;uniform vec2 farV;uniform float mode,lit,head,tail,drlK,reflK,time;uniform vec3 shade;uniform float frame,bakeK,bakeM;uniform sampler2D bakeT;uniform vec4 bakeB;${SQ}${NT}${backdrop}
     float h31(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
     vec3 mirrorAt(vec2 n,float lod){vec2 q=rP.xy/rP.w;vec3 s=vec3(0.);float a=fract(52.9829189*fract(dot(gl_FragCoord.xy+frame*5.588238,vec2(.06711056,.00583715))))*6.283;for(int i=0;i<4;i++){float r=sqrt((float(i)+.5)/4.),t=float(i)*2.4+a;s+=usq(textureLod(refl,q+n+vec2(cos(t),sin(t)*1.6)*r*.0042*lod,lod).rgb);}return min(s/4.,vec3(mode>2.5?3.:9.));}
     float seg(vec2 p,vec2 a,vec2 b){vec2 q=p-a,e=b-a;return length(q-e*clamp(dot(q,e)/dot(e,e),0.,1.));}
     void main(){
      vec2 c=w.xz-vec2(1.45,0.);float r=length(c);vec3 V=normalize(cameraPosition-w);float nv=max(V.y,.0),fr=pow(1.-nv,5.);
      vec2 cu=(w.xz-vec2(1.45,0.))/vec2(7.2,4.2)+.5;float co=1.;if(all(greaterThan(cu,vec2(0.)))&&all(lessThan(cu,vec2(1.)))){float e=min(min(cu.x,1.-cu.x),min(cu.y,1.-cu.y));co=mix(1.,texture2D(contact,vec2(cu.x,cu.y)).r,smoothstep(0.,.12,e));}
-     float sh=getShadowMask();vec3 col;
+     float sh=getShadowMask();vec3 col,bl=vec3(1.);
+     if(bakeK>0.){vec2 bu=(w.xz-bakeB.xy)/bakeB.zw;if(all(greaterThan(bu,vec2(0.)))&&all(lessThan(bu,vec2(1.)))){float e=min(min(bu.x,1.-bu.x),min(bu.y,1.-bu.y));vec3 q=texture2D(bakeT,bu).rgb;bl=mix(vec3(1.),q*q*bakeM,smoothstep(0.,.10,e));}co=mix(co,min(1.,dot(bl,vec3(.333))),bakeK);} // soft shadows and light passed on, instead of the live hard shadow
      if(mode<.5){ // polished concrete
       float n=F2(w.xz*.55+1.10),n2=F(w.xz*5.+4.38),n3=N(w.xz*90.+2.19);vec2 j=abs(fract(w.xz/3.9+.25)-.5);float jw=fwidth(w.x)/3.9+.0006;float jt=smoothstep(.5-jw*2.2,.5-jw*.6,max(j.x,j.y))*(1.-smoothstep(12.,30.,r));
       vec3 alb=vec3(.092,.093,.096)*(.55+.75*n+.28*n2+.06*n3);alb*=1.-.42*jt;
-      vec3 k0=vec3(2.5,2.45,2.35)*(exp(-r*r/8.5)*.95+.012)*mix(.30,1.,sh),k1=vec3(1.95,1.9,1.82)*(exp(-r*r/24.)+.09)*mix(.55,1.,sh);
-      vec3 L=mix(k0,k1,lit);L+=vec3(1.5,1.2,.85)*mix(.015,.22,lit)*smoothstep(6.,31.,w.x);L+=vec3(.55,.68,.9)*lit*.35*smoothstep(4.,11.,abs(w.z));col=alb*L*co*co;
+      vec3 k0=vec3(2.5,2.45,2.35)*(exp(-r*r/8.5)*.95+.012)*mix(.30,1.,sh),k1=vec3(1.95,1.9,1.82)*(exp(-r*r/24.)+.09)*mix(mix(.55,1.,sh),1.,bakeK);
+      vec3 L=mix(k0,k1,lit);L+=vec3(1.5,1.2,.85)*mix(.015,.22,lit)*smoothstep(6.,31.,w.x);L+=vec3(.55,.68,.9)*lit*.35*smoothstep(4.,11.,abs(w.z));col=alb*L*mix(vec3(co*co),bl,bakeK);
       float rough=.55+.9*n*n2;float lod=mix(1.0,3.6,saturate(rough));vec3 m=mirrorAt((n2-.5)*vec2(.004,.010),lod);col+=m*(.085+.72*fr)*mix(.75,1.15,n)*(1.-.7*jt)*mix(.55,1.,co)*reflK;
       col*=1.-smoothstep(24.,60.,r)*.7;
      }else{ // the photographed plaza: texture of the stone times the light falling on it
@@ -141,7 +145,7 @@ export function groundMaterial(U) {
       float kf=1./(farV.y-farV.x);vec3 tex=mix(texture2D(plaza,vec2(s.x,-s.y)/12.8+.5).rgb,textureGrad(plazaFar,vec2(p.x-bgRot,1.-(p.y-farV.x)*kf),gd.xy*vec2(1.,kf),gd.zw*vec2(1.,kf)).rgb,smoothstep(4.9,6.1,R))*2.5;
       vec3 lum=lightAt(p,gd)*bgGain;float fw=length(fwidth(w.xz)),near=1.-smoothstep(.003,.03,fw),g=N(w.xz*150.+1.1),g2=N(w.xz*420.+5.5),g3=N(w.xz*46.+3.3),mid=1.-smoothstep(.012,.07,fw);
       tex*=1.+near*((g-.5)*.42+(g2-.5)*.34)+mid*((g3-.5)*.20+(F(w.xz*5.+2.7)-.47)*.38);float stone=dot(tex,vec3(.333));vec3 far=vec3(0.);float fm=smoothstep(21.,28.,R);if(fm>0.)far=bg(d);
-      col=tex*lum*mix(shade,vec3(1.),sh)*mix(.16,1.,co);
+      col=tex*lum*mix(mix(shade,vec3(1.),sh)*mix(.16,1.,co),bl,bakeK);
       if(mode>1.5){
        float wet=mode>2.5?1.:.35,pud=smoothstep(.47,.62,F2(w.xz*.21+7.02)+.16*(.95-stone))*wet;
        if(mode>2.5){float fx=-w.x-.70,hd=0.;for(int i=0;i<2;i++){float zz=w.z-(i==0?.64:-.64),sp=.35+max(fx,0.)*.17;hd+=exp(-zz*zz/(sp*sp)*1.1)*smoothstep(.2,2.6,fx)/(1.+max(fx-1.5,0.)*max(fx-1.5,0.)*.045);}
