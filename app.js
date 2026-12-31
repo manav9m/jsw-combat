@@ -22,7 +22,11 @@ renderer.toneMapping = THREE.NoToneMapping; renderer.shadowMap.enabled = true; r
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(30, 1, .1, 400), C0 = V3(1.45, .72, 0);
 let panelK = 0; // eases to 1 when the panel appears: moves the picture up a little to make room
 const post = new Pipeline(renderer, scene, camera, { ratio: T.ratio, samples: T.msaa, cap: T.cap, shift: () => (innerWidth < innerHeight ? .05 : .025) * panelK, sample: k => { U.frame.value = k; if (k === 0) prepare(); } });
-const gov = new Governor(post, { min: T.min, max: T.max, onLevel: n => { sizeMirror(n > 0 ? 256 : T.refl); post.samples = n > 1 ? 0 : T.msaa; mirrorOff = n > 2 || !T.refl; dirty(); } });
+const gov = new Governor(post, { min: T.min, max: T.max, onLevel: n => { if (light) { mirrorOff = n > 0; post.samples = n > 1 ? 0 : T.msaa; dirty(); return; } /* soft edges go last: stairs are what the eye notices first */ sizeMirror(n > 0 ? 256 : T.refl); post.samples = n > 1 ? 0 : T.msaa; mirrorOff = n > 2 || !T.refl; dirty(); } });
+/* Light mode for weak phones: a small picture while something moves, a small mirror in the floor, no close-up model; at rest the same sharp picture as everywhere, built in strips.
+   Chosen by measuring this phone (see measure). For a demonstration, add ?light=1 or ?light=0 to the address. */
+let light = false; const wish = Q.get('light');
+function lightMode(on, ms) { light = post.light = on; document.body.dataset.light = on ? 1 : 0; post.strips = on || post.strips; post.spp = on ? 5 : 16; gov.slow = on ? 36 : 23; gov.min = on ? .5 : T.min; gov.max = on ? 1.2 : T.max; gov.cap = gov.max; gov.until = 0; gov.wait = 12000; gov.level = gov.bad = 0; gov.onWeak = on || !small || wish === '0' ? null : m => lightMode(true, m * 1.4); post.samples = T.msaa; mirrorOff = !T.refl; if (T.refl) sizeMirror(on ? 256 : T.refl); if (on) { car.wantHi = null; post.ratio = clamp(T.ratio * Math.sqrt(24 / (ms || 60)), .55, 1); } dirty(); }
 const controls = new OrbitControls(camera, canvas); Object.assign(controls, { enableDamping: true, dampingFactor: .045, enablePan: false, minDistance: 3.3, maxDistance: 11, maxPolarAngle: 1.545, minPolarAngle: .35, rotateSpeed: .55, zoomSpeed: .6 }); controls.target.copy(C0);
 
 /* ---------- loading ---------- */
@@ -158,7 +162,7 @@ function dress(model, d) { // every mesh gets its slice, in the order the car wa
   for (const o of L) { const g = o.geometry, c = g.attributes.position.count * 4, v = d.subarray(i, i += c); if (NO_LIGHT.test(o.name)) continue; if (g.attributes.aL) { g.attributes.aL.array.set(v); g.attributes.aL.needsUpdate = true; } else g.setAttribute('aL', new THREE.BufferAttribute(new Uint8Array(v), 4, true)); }
 }
 function loadLight(n) { return baked[n] ||= Promise.all([unpackLight(`light_${n}.bin`), texture(`floor_${n}.webp`)]).then(([c, floor]) => { floor.wrapS = THREE.ClampToEdgeWrapping; return { car: c, floor }; }); }
-async function lightFirst() { try { LIGHT = JSON.parse(new TextDecoder().decode(await bytes('light.json'))); if (!self.DecompressionStream || new URLSearchParams(location.search).get('light') === 'live') LIGHT.scenes = []; if (LIGHT.floor) { const [a, b, c, d] = LIGHT.floor; BK.box.value.set(a, b, c - a, d - b); BK.max.value = LIGHT.max; } if (LIGHT.scenes.includes('hall')) await loadLight('hall'); } catch { LIGHT.scenes = []; } }
+async function lightFirst() { try { LIGHT = JSON.parse(new TextDecoder().decode(await bytes('light.json'))); if (!self.DecompressionStream || Q.get('light') === 'live') LIGHT.scenes = []; if (LIGHT.floor) { const [a, b, c, d] = LIGHT.floor; BK.box.value.set(a, b, c - a, d - b); BK.max.value = LIGHT.max; } if (LIGHT.scenes.includes('hall')) await loadLight('hall'); } catch { LIGHT.scenes = []; } }
 async function useLight(n) { BK.k.value = 0; car.lit = null; if (!car.exact || !LIGHT.scenes.includes(n)) return; try { const b = await loadLight(n); if (where !== n) return; dress(car.near, b.car); BK.map.value = b.floor; car.lit = n; bakeNow(); if (car.hi) hiLight(); } catch (e) { delete baked[n]; console.warn('Baked light not used:', e.message); } }
 async function hiLight() { const n = where, k = n + '_hi'; try { const d = await (baked[k] ||= unpackLight(`light_${k}.bin`)); if (where === n && car.hi) { dress(car.hi, d); dirty(); } } catch { delete baked[k]; } }
 function bakeNow() { BK.k.value = car.lit === where ? (where === 'hall' ? bakeRise * stageLit : 1) : 0; dirty(); }
@@ -211,7 +215,7 @@ function sizeMirror(n) { mirrorSize = n; rt?.dispose(); const a = innerWidth / i
 function dirty() { shadowDirty = true; wake(); }
 function prepare() { // everything a frame needs before the main picture
   const d = camera.position.distanceTo(controls.target), hidden = cloth.active && state !== 'reveal' && state !== 'open' && cloth.lift < .03; for (const [q, g] of hall.sides || []) g.visible = camera.position.z * q < 8.4;
-  if (d < T_near && !car.hi && car.wantHi) { car.wantHi(); } const best = car.hi && d < T_near ? car.hi : car.near, show = v => { for (const g of [car.near, car.hi, car.far]) if (g) g.visible = g === v; };
+  if (d < T_near && !car.hi && car.wantHi && !light) { car.wantHi(); } const best = car.hi && d < T_near && !light ? car.hi : car.near, show = v => { for (const g of [car.near, car.hi, car.far]) if (g) g.visible = g === v; };
   const mir = !mirrorOff && U.reflK.value > .01; if (mir || shadowDirty || cloth.awake) {
     show(hidden ? null : car.far); renderer.shadowMap.needsUpdate = shadowDirty || !!cloth.awake; shadowDirty = false; ground.visible = false; for (const b of beams) b.visible = false; const du = dust[0].visible; dust[0].visible = false; camera.clearViewOffset();
     if (mir) { rc.fov = camera.fov; rc.aspect = camera.aspect; rc.near = camera.near; rc.far = camera.far; rc.updateProjectionMatrix(); const p = camera.position, t = V3(0, 0, -1).applyQuaternion(camera.quaternion).add(p); rc.position.set(p.x, -p.y, p.z); rc.lookAt(t.x, -t.y, t.z); rc.updateMatrixWorld(); U.reflM.value.copy(tb).multiply(rc.projectionMatrix).multiply(rc.matrixWorldInverse); renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, rc); }
@@ -219,6 +223,7 @@ function prepare() { // everything a frame needs before the main picture
     renderer.setRenderTarget(null); renderer.shadowMap.needsUpdate = false; ground.visible = true; dust[0].visible = du; for (const b of beams) b.visible = U.head.value > .01;
   } show(hidden ? null : best);
 }
+
 
 /* ---------- loop: draw while something moves, refine when it stops, then rest ---------- */
 const T_near = small ? 4.4 : 7.5; let awake = 4, lastDraw = 0, prevT = 0, rest = 0; const cp = V3(1e9, 0, 0), cq = new THREE.Quaternion();
@@ -236,9 +241,9 @@ function loop(now) {
   requestAnimationFrame(loop); const gap = now - prevT; if (gap < 10.5 || document.hidden) return; prevT = now; update(Math.min(gap / 1000, .05)); // 60 frames a second are enough, also on 120 Hz screens
   const moved = cp.distanceTo(camera.position) > .0012 || Math.abs(cq.dot(camera.quaternion)) < 1 - 4e-8; if (moved) wake(2);
   if (awake > 0) { awake--; cp.copy(camera.position); cq.copy(camera.quaternion); if (rest) gov.settle(4); else gov.frame(gap, now); rest = 0; draw(); lastDraw = now; report('live', now); }
-  else if (!post.k ? now - lastDraw > 90 : post.k < post.spp) { rest = 1; camera.position.copy(cp); camera.quaternion.copy(cq); camera.updateMatrixWorld(); renderer.info.reset(); post.still(); report(post.k < post.spp ? 'refining ' + post.k + '/' + post.spp : 'resting', now, 1); }
+  else if (!post.k && !post.y ? now - lastDraw > 90 : post.k < post.spp) { rest = 1; camera.position.copy(cp); camera.quaternion.copy(cq); camera.updateMatrixWorld(); renderer.info.reset(); post.strips ? post.strip() : post.still(); report(post.k < post.spp ? 'refining ' + post.k + '/' + post.spp : 'resting', now, 1); }
 }
-let showStats = 0, statT = 0; function report(s, now, force) { if (!showStats || (!force && now - statT < 300)) return; statT = now; $('#stats').textContent = `${s}\n${gov.fps ? Math.round(gov.fps) + ' fps while moving' : ''}\nlive ${post.mt?.width}×${post.mt?.height}\nstill ${post.W}×${post.H}\nscreen scale ${devicePixelRatio}\n${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles\ncloth ${cloth.ms ? cloth.ms.toFixed(1) + ' ms' : 'idle'}, level ${gov.level}\nsound ${snd.info()}\n${gpu.slice(0, 60)}`; }
+let showStats = 0, statT = 0; function report(s, now, force) { if (!showStats || (!force && now - statT < 300)) return; statT = now; $('#stats').textContent = `${s}${light ? ', light mode' : ''}${speed ? `, start test ${speed.toFixed(0)} ms` : ''}\n${gov.fps ? Math.round(gov.fps) + ' fps while moving' : ''}\nlive ${post.mt?.width}×${post.mt?.height}\nstill ${post.W}×${post.H}\nscreen scale ${devicePixelRatio}\n${renderer.info.render.calls} draws, ${Math.round(renderer.info.render.triangles / 1000)}k triangles\ncloth ${cloth.ms ? cloth.ms.toFixed(1) + ' ms' : 'idle'}, level ${gov.level}\nsound ${snd.info()}\n${gpu.slice(0, 60)}`; }
 let tapN = 0; $('#title').onclick = () => { if (++tapN > 2) { tapN = 0; showStats ^= 1; $('#stats').hidden = !showStats; wake(3); } setTimeout(() => tapN = 0, 900); };
 
 /* One hidden frame with everything in it, while the screen is still black. The graphics chip receives the car, the lamps and every program now,
@@ -247,6 +252,12 @@ function rehearse() {
   const back = []; scene.traverse(o => { if (o.isMesh || o.isPoints) { back.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; } }); // nothing may be skipped for being out of view
   const h = U.head.value; U.head.value = 1; cloth.lift = 1; camera.lookAt(controls.target); draw(); cloth.lift = 0; draw(); U.head.value = h; for (const [o, v, f] of back) { o.visible = v; o.frustumCulled = f; }
   const g = renderer.getContext(); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, new Uint8Array(4)); cloth.sim.warm(); cloth.tex.needsUpdate = true;
+}
+
+/* How strong is this phone? Draw a few real pictures while the screen is still black and take the quickest. Names and years of phones say little, this says all. */
+let speed = 0; function measure() {
+  const g = renderer.getContext(), px = new Uint8Array(4), done = () => { renderer.setRenderTarget(null); g.readPixels(0, 0, 1, 1, g.RGBA, g.UNSIGNED_BYTE, px); }; done(); let best = 1e9; const t0 = performance.now();
+  for (let i = 0; i < 10 && (i < 2 || performance.now() - t0 < 240); i++) { const t = performance.now(); draw(); done(); best = Math.min(best, performance.now() - t); } return best;
 }
 
 /* ---------- go ---------- */
@@ -258,8 +269,8 @@ function rehearse() {
     buildHall(); await breathe(); buildCar(g, far, X); await breathe(); ENV.hallOff = hallEnv(false); ENV.hallOn = hallEnv(true); setPaint(0, true); size(); if (T.refl) sizeMirror(T.refl); await setScene('hall', true); hallLight(0); lamps(0); U.drl.value = 0; camera.position.copy(fit(V3(-8.4, 2.6, 6.6), V3(1.2, .8, 0))); controls.target.set(1.2, .8, 0); controls.enabled = false; post.u.fade.value = 1;
     if (far && !cpu) car.wantHi = () => { car.wantHi = null; bytes('car_hi.glb').then(parse).then(h => { const m = assemble(h); m.visible = false; car.add(m); car.hi = m; if (car.lit) hiLight(); dirty(); }).catch(() => { }); };
     if (!TEST) { // shaders are built in parallel by the driver; indoor ones first, outdoor ones while the visitor is still looking at the cloth
-      renderer.setRenderTarget(post.mt); const indoor = renderer.compileAsync(scene, camera); key.visible = rim.visible = false; sun.visible = true; renderer.compileAsync(scene, camera).catch(() => { }); key.visible = rim.visible = true; sun.visible = false; renderer.setRenderTarget(null); await indoor; await breathe(); rehearse(); draw(); requestAnimationFrame(loop); }
+      renderer.setRenderTarget(post.mt); const indoor = renderer.compileAsync(scene, camera); key.visible = rim.visible = false; sun.visible = true; renderer.compileAsync(scene, camera).catch(() => { }); key.visible = rim.visible = true; sun.visible = false; renderer.setRenderTarget(null); await indoor; await breathe(); rehearse(); if (small && wish !== '0') { speed = measure(); if (wish === '1' || speed > 26) lightMode(true, speed); else if (speed > 14) { post.strips = true; post.ratio = clamp(T.ratio * Math.sqrt(16 / speed), T.min, T.ratio); gov.onWeak = m => lightMode(true, m * 1.4); } else gov.onWeak = m => lightMode(true, m * 1.4); } else if (wish === '1') lightMode(true, 60); draw(); requestAnimationFrame(loop); }
     bar.style.width = '100%'; document.body.dataset.ready = '1'; $('#go').disabled = $('#gomute').disabled = false; if (!navigator.connection?.saveData) snd.preload();
   } catch (e) { console.error(e); $('#status').textContent = renderer?.getContext?.() ? 'The 3D scene could not load. Refresh the page to try again.' : 'This browser cannot show 3D. Try a current version of Chrome, Safari, Edge or Firefox.'; }
 })();
-window.combat = window.xev = { BK, uncover(v = 1) { bakeRise = panelK = v; bakeNow(); }, post, gov, gpu, still, wake, THREE, scene, camera, controls, U, M, renderer, cloth, update, draw, dirty, prepare, size, setScene, setPaint, lamps, hallLight, finish, cover, enter, fit, ringMat: () => ringMat, grade: { uniforms: post.u }, state: v => v ? (state = v, document.body.dataset.state = v) : state, snd, paint, car, drag };
+window.combat = window.xev = { lightMode, measure, BK, uncover(v = 1) { bakeRise = panelK = v; bakeNow(); }, post, gov, gpu, still, wake, THREE, scene, camera, controls, U, M, renderer, cloth, update, draw, dirty, prepare, size, setScene, setPaint, lamps, hallLight, finish, cover, enter, fit, ringMat: () => ringMat, grade: { uniforms: post.u }, state: v => v ? (state = v, document.body.dataset.state = v) : state, snd, paint, car, drag };
